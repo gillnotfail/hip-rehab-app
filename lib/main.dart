@@ -8,10 +8,10 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:open_file/open_file.dart';
 
-const appVersion = '1.2.1';
-const appBuild = 4;
+const appVersion = '1.2.2';
+const appBuild = 5;
 const versionUrl =
-    'https://gitee.com/jeo-xie/hip-rehab-app/raw/main/version.json';
+    'https://raw.githubusercontent.com/gillnotfail/hip-rehab-app/main/version.json';
 
 void main() => runApp(const HipApp());
 

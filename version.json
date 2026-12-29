@@ -1,6 +1,6 @@
 {
-  "version": "1.2.1",
-  "build": 4,
-  "apk_url": "https://gitee.com/jeo-xie/hip-rehab-app/releases/download/v1.2.1/app-release.apk",
-  "notes": "更新检查与下载改走 Gitee，国内直连不用梯子"
+  "version": "1.2.2",
+  "build": 5,
+  "apk_url": "https://github.com/gillnotfail/hip-rehab-app/releases/latest/download/app-release.apk",
+  "notes": "更新走 GitHub；代码同步推送 Gitee 备份"
 }
