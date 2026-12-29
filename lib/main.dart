@@ -1,8 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+const appVersion = '1.0.0';
+const appBuild = 1;
+const versionUrl = 'https://raw.githubusercontent.com/gillnotfail/hip-rehab-app/main/version.json';
 
 void main() => runApp(const HipApp());
 
@@ -85,12 +91,52 @@ class _HomePageState extends State<HomePage> {
     super.initState();
     steps = buildSteps(DateTime.now());
     load();
+    WidgetsBinding.instance.addPostFrameCallback((_) => checkUpdate());
   }
 
   Future<void> load() async {
     final p = await SharedPreferences.getInstance();
     final raw = p.getStringList('checkins') ?? [];
     setState(() => records = raw.map((e) => jsonDecode(e) as Map<String, dynamic>).toList());
+  }
+
+  Future<void> checkUpdate({bool silent = true}) async {
+    try {
+      final client = HttpClient();
+      final req = await client.getUrl(Uri.parse(versionUrl));
+      final res = await req.close();
+      final body = await res.transform(utf8.decoder).join();
+      final v = jsonDecode(body) as Map<String, dynamic>;
+      final build = (v['build'] as num?)?.toInt() ?? 0;
+      if (!mounted) return;
+      if (build > appBuild) {
+        showDialog(
+          context: context,
+          builder: (_) => AlertDialog(
+            title: Text('发现新版本 ${v['version']}'),
+            content: Text('${v['notes'] ?? ''}\n\n点下载后安装新版 APK 覆盖即可，本地打卡记录不会丢。'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(context), child: const Text('以后再说')),
+              FilledButton(
+                  onPressed: () async {
+                    Navigator.pop(context);
+                    final url = Uri.parse(v['apk_url'] as String);
+                    await launchUrl(url, mode: LaunchMode.externalApplication);
+                  },
+                  child: const Text('下载升级')),
+            ],
+          ),
+        );
+      } else if (!silent) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('已经是最新版本')));
+      }
+    } catch (_) {
+      if (!silent && mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('检查升级失败，可能没网')));
+      }
+    }
   }
 
   Future<void> save() async {
@@ -256,6 +302,10 @@ class _HomePageState extends State<HomePage> {
                   const SizedBox(height: 8),
                   OutlinedButton(
                       onPressed: sync, child: Text('上线后同步给 Astro（待同步 $pending 条）')),
+                  const SizedBox(height: 8),
+                  OutlinedButton(
+                      onPressed: () => checkUpdate(silent: false),
+                      child: const Text('检查升级（当前 $appVersion）')),
                 ]))),
 
         Card(
