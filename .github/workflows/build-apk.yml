@@ -2,8 +2,14 @@ name: Build APK
 on:
   workflow_dispatch:
   push:
-    tags:
-      - 'v*'
+    branches: [main]
+    paths:
+      - 'lib/**'
+      - 'pubspec.yaml'
+      - 'android/**'
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -24,17 +30,19 @@ jobs:
           cp pubspec.yaml scaffold/
           mkdir -p scaffold/android/app/src/main/kotlin/com/xie/hip_rehab
           cp android/app/src/main/kotlin/com/xie/hip_rehab/MainActivity.kt scaffold/android/app/src/main/kotlin/com/xie/hip_rehab/
-          cd scaffold
-          flutter pub get
-      - name: Build release APK
+          cp android/app/src/main/AndroidManifest.xml scaffold/android/app/src/main/AndroidManifest.xml
+      - name: Build APK
         working-directory: scaffold
-        run: flutter build apk --release
-      - uses: actions/upload-artifact@v4
-        with:
-          name: hip-rehab-apk
-          path: scaffold/build/app/outputs/flutter-apk/app-release.apk
-      - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: scaffold/build/app/outputs/flutter-apk/app-release.apk
+        run: |
+          flutter pub get
+          flutter build apk --release
+      - name: Publish to Gitee with delta patch
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+        run: |
+          cp scaffold/build/app/outputs/flutter-apk/app-release.apk .
+          APP_VERSION=$(grep -oP "appVersion = '\K[^']+" lib/main.dart)
+          APP_BUILD=$(grep -oP "appBuild = \K[0-9]+" lib/main.dart)
+          NOTES=$(git log -1 --pretty=%s)
+          echo "version $APP_VERSION build $APP_BUILD"
+          APP_VERSION=$APP_VERSION APP_BUILD=$APP_BUILD NOTES="$NOTES" APK_PATH=app-release.apk python3 tool/publish.py
