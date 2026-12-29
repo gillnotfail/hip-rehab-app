@@ -1,11 +1,10 @@
 name: Build APK
 on:
-  push:
-    branches: [main]
-    tags: ['v*']
   workflow_dispatch:
-permissions:
-  contents: write
+  push:
+    tags:
+      - 'v*'
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -23,6 +22,8 @@ jobs:
           flutter create --org com.xie --project-name hip_rehab scaffold
           cp -r lib scaffold/
           cp pubspec.yaml scaffold/
+          mkdir -p scaffold/android/app/src/main/kotlin/com/xie/hip_rehab
+          cp android/app/src/main/kotlin/com/xie/hip_rehab/MainActivity.kt scaffold/android/app/src/main/kotlin/com/xie/hip_rehab/
           cd scaffold
           flutter pub get
       - name: Build release APK
