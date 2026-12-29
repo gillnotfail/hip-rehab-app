@@ -108,7 +108,7 @@ def main():
                          "确认 GitHub Secret GITEE_TOKEN 是当前有效的令牌且勾了 projects 权限")
     print("gitee user", user.get("login"))
     status, rel = api("GET", f"{API}/releases/tags/{TAG}")
-    if status != 200:
+    if not (isinstance(rel, dict) and rel.get("id")):
         status, rel = api("POST", f"{API}/releases",
                           {"tag_name": TAG, "name": TAG, "body": NOTES,
                            "target_commitish": "main"})
