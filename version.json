@@ -1,6 +1,6 @@
 {
-  "version": "1.2.0",
-  "build": 3,
-  "apk_url": "https://github.com/gillnotfail/hip-rehab-app/releases/latest/download/app-release.apk",
-  "notes": "设置页：检查更新确认升级、打卡时间、动作间隔与组数、版本号与更新说明"
+  "version": "1.2.1",
+  "build": 4,
+  "apk_url": "https://gitee.com/jeo-xie/hip-rehab-app/releases/download/v1.2.1/app-release.apk",
+  "notes": "更新检查与下载改走 Gitee，国内直连不用梯子"
 }
