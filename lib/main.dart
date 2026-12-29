@@ -7,11 +7,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:open_file/open_file.dart';
+import 'package:flutter/services.dart';
+import 'delta_patch.dart';
 
-const appVersion = '1.2.2';
-const appBuild = 5;
-const versionUrl =
-    'https://raw.githubusercontent.com/gillnotfail/hip-rehab-app/main/version.json';
+const appVersion = '1.3.0';
+const appBuild = 7;
+const manifestUrls = [
+  'https://gitee.com/jeo-xie/hip-rehab-app/raw/main/updates/latest.json',
+  'https://gitee.com/api/v5/repos/jeo-xie/hip-rehab-app/contents/updates/latest.json?ref=main',
+];
 
 void main() => runApp(const HipApp());
 
@@ -122,42 +126,116 @@ class _HomePageState extends State<HomePage> {
     });
   }
 
+  Future<Map<String, dynamic>?> fetchManifest() async {
+    for (final url in manifestUrls) {
+      try {
+        final client = HttpClient();
+        final req = await client.getUrl(Uri.parse(url));
+        final res = await req.close();
+        if (res.statusCode != 200) continue;
+        var text = await res.transform(utf8.decoder).join();
+        final decoded = jsonDecode(text);
+        if (decoded is Map<String, dynamic> && decoded['content'] is String) {
+          text = utf8.decode(base64Decode(
+              (decoded['content'] as String).replaceAll('\n', '')));
+          return jsonDecode(text) as Map<String, dynamic>;
+        }
+        return decoded as Map<String, dynamic>;
+      } catch (_) {}
+    }
+    return null;
+  }
+
   Future<void> checkUpdate({bool silent = true}) async {
-    try {
-      final client = HttpClient();
-      final req = await client.getUrl(Uri.parse(versionUrl));
-      final res = await req.close();
-      final body = await res.transform(utf8.decoder).join();
-      final v = jsonDecode(body) as Map<String, dynamic>;
-      final build = (v['build'] as num?)?.toInt() ?? 0;
-      if (!mounted) return;
-      if (build > appBuild) {
-        showDialog(
+    final m = await fetchManifest();
+    if (m == null) {
+      if (!silent) setState(() => latestInfo = '检查更新失败，清单拉不到');
+      return;
+    }
+    final releases = (m['releases'] as List?) ?? [];
+    if (releases.isEmpty) {
+      if (!silent) setState(() => latestInfo = '已是最新版本 $appVersion');
+      return;
+    }
+    final latest = releases.first as Map<String, dynamic>;
+    final code = (latest['versionCode'] as num?)?.toInt() ?? 0;
+    final notes = ((latest['notes'] as List?) ?? []).join('\n');
+    setState(() => latestInfo =
+        '最新版本 ${latest['versionName']}（build $code）\n更新说明：$notes');
+    if (code > appBuild && mounted) {
+      final deltas = ((latest['deltas'] as List?) ?? [])
+          .where((d) => (d as Map)['fromVersionCode'] == appBuild)
+          .toList();
+      showDialog(
           context: context,
           builder: (_) => AlertDialog(
-            title: Text('发现新版本 ${v['version']}'),
-            content: Text('${v['notes'] ?? ''}\n\n点下载后安装新版 APK 覆盖即可，本地打卡记录不会丢。'),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(context), child: const Text('以后再说')),
-              FilledButton(
-                  onPressed: () async {
-                    Navigator.pop(context);
-                    final url = Uri.parse(v['apk_url'] as String);
-                    await launchUrl(url, mode: LaunchMode.externalApplication);
-                  },
-                  child: const Text('下载升级')),
-            ],
-          ),
-        );
-      } else if (!silent) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('已经是最新版本')));
+                title: Text('确认更新到 ${latest['versionName']}？'),
+                content: Text(
+                    '$notes\n\n${deltas.isNotEmpty ? 'diff 补丁升级，只下载差异部分，国内直连。' : '整包升级，从 Gitee 下载。'}本地记录不丢。'),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: const Text('取消')),
+                  FilledButton(
+                      onPressed: () {
+                        Navigator.pop(context);
+                        downloadAndInstall(m, latest);
+                      },
+                      child: const Text('确认更新')),
+                ],
+              ));
+    }
+  }
+
+  Future<void> fetchLatest() => checkUpdate(silent: false);
+
+  Future<File?> downloadTo(String url, String name) async {
+    final client = HttpClient();
+    final req = await client.getUrl(Uri.parse(url));
+    final res = await req.close();
+    if (res.statusCode != 200) return null;
+    final dir = await getTemporaryDirectory();
+    final file = File('${dir.path}/$name');
+    await res.pipe(file.openWrite());
+    return file;
+  }
+
+  Future<void> downloadAndInstall(
+      Map<String, dynamic> manifest, Map<String, dynamic> latest) async {
+    final base = manifest['assetsBase'] as String;
+    final tag = latest['tag'] as String;
+    try {
+      final deltas = ((latest['deltas'] as List?) ?? [])
+          .where((d) => (d as Map)['fromVersionCode'] == appBuild)
+          .toList();
+      if (deltas.isNotEmpty) {
+        final delta = deltas.first as Map<String, dynamic>;
+        setState(() => latestInfo = '正在下载 diff 补丁…');
+        final patchFile =
+            await downloadTo('$base/$tag/${delta['file']}', 'patch.spdp');
+        final installed = await const MethodChannel('hip_rehab/installer')
+            .invokeMethod<String>('installedApkPath');
+        if (patchFile != null && installed != null) {
+          final patch = DeltaPatch.parseGzipped(await patchFile.readAsBytes());
+          final dir = await getTemporaryDirectory();
+          final out = '${dir.path}/hip-rehab-update.apk';
+          await patch.apply(basePath: installed, outputPath: out);
+          setState(() => latestInfo = '补丁合成完成，正在打开安装…');
+          await OpenFile.open(out);
+          return;
+        }
       }
-    } catch (_) {
-      if (!silent && mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('检查升级失败，可能没网')));
-      }
+      final assets = (latest['assets'] as List?) ?? [];
+      if (assets.isEmpty) throw Exception('no asset');
+      final asset = assets.first as Map<String, dynamic>;
+      setState(() => latestInfo = '正在从 Gitee 下载整包…');
+      final apk = await downloadTo(
+          '$base/$tag/${asset['file']}', 'hip-rehab-update.apk');
+      if (apk == null) throw Exception('download failed');
+      setState(() => latestInfo = '下载完成，正在打开安装…');
+      await OpenFile.open(apk.path);
+    } catch (e) {
+      setState(() => latestInfo = '升级失败：$e');
     }
   }
 
@@ -319,56 +397,6 @@ class _HomePageState extends State<HomePage> {
         '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
     await saveSetting(key, v);
     setState(() => apply(v));
-  }
-
-  Future<void> fetchLatest() async {
-    setState(() => latestInfo = '正在检查更新…');
-    try {
-      final client = HttpClient();
-      final req = await client.getUrl(Uri.parse(versionUrl));
-      final res = await req.close();
-      final v = jsonDecode(await res.transform(utf8.decoder).join())
-          as Map<String, dynamic>;
-      setState(() => latestInfo =
-          '最新版本 ${v['version']}（build ${v['build']}）\n更新说明：${v['notes'] ?? ''}');
-      if (((v['build'] as num?)?.toInt() ?? 0) > appBuild && mounted) {
-        showDialog(
-            context: context,
-            builder: (_) => AlertDialog(
-                  title: Text('确认更新到 ${v['version']}？'),
-                  content: Text('${v['notes'] ?? ''}\n\n将下载新版 APK 并打开安装，覆盖升级，本地记录不丢。'),
-                  actions: [
-                    TextButton(
-                        onPressed: () => Navigator.pop(context),
-                        child: const Text('取消')),
-                    FilledButton(
-                        onPressed: () {
-                          Navigator.pop(context);
-                          downloadAndInstall(v['apk_url'] as String);
-                        },
-                        child: const Text('确认更新')),
-                  ],
-                ));
-      }
-    } catch (_) {
-      setState(() => latestInfo = '检查更新失败，可能没网');
-    }
-  }
-
-  Future<void> downloadAndInstall(String url) async {
-    try {
-      setState(() => latestInfo = '正在下载新版…');
-      final client = HttpClient();
-      final req = await client.getUrl(Uri.parse(url));
-      final res = await req.close();
-      final dir = await getTemporaryDirectory();
-      final file = File('${dir.path}/hip-rehab-update.apk');
-      await res.pipe(file.openWrite());
-      setState(() => latestInfo = '下载完成，正在打开安装…');
-      await OpenFile.open(file.path);
-    } catch (_) {
-      setState(() => latestInfo = '下载失败，请到 GitHub Actions 页面手动下载');
-    }
   }
 
   @override
