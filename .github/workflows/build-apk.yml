@@ -31,6 +31,27 @@ jobs:
           mkdir -p scaffold/android/app/src/main/kotlin/com/xie/hip_rehab
           cp android/app/src/main/kotlin/com/xie/hip_rehab/MainActivity.kt scaffold/android/app/src/main/kotlin/com/xie/hip_rehab/
           cp android/app/src/main/AndroidManifest.xml scaffold/android/app/src/main/AndroidManifest.xml
+      - name: Enable core library desugaring
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, sys
+          p = pathlib.Path("scaffold/android/app/build.gradle.kts")
+          if not p.exists():
+              p = pathlib.Path("scaffold/android/app/build.gradle")
+          s = p.read_text()
+          kts = p.suffix == ".kts"
+          if "coreLibraryDesugaring" not in s and "isCoreLibraryDesugaringEnabled" not in s:
+              flag = "isCoreLibraryDesugaringEnabled = true" if kts else "coreLibraryDesugaringEnabled true"
+              if "compileOptions" in s:
+                  s = re.sub(r"(compileOptions\s*\{)", r"\1\n        " + flag, s, count=1)
+              else:
+                  s = re.sub(r"(android\s*\{)", r"\1\n    compileOptions {\n        " + flag + "\n    }", s, count=1)
+              dep = 'coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")' if kts else "coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'"
+              s += "\ndependencies {\n    " + dep + "\n}\n"
+              p.write_text(s)
+          print(p.read_text())
+          assert "desugar_jdk_libs" in p.read_text(), "desugaring patch failed"
+          PY
       - name: Build APK
         working-directory: scaffold
         run: |
