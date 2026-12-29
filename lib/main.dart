@@ -10,8 +10,8 @@ import 'package:open_file/open_file.dart';
 import 'package:flutter/services.dart';
 import 'delta_patch.dart';
 
-const appVersion = '1.3.0';
-const appBuild = 7;
+const appVersion = '1.3.1';
+const appBuild = 8;
 const manifestUrls = [
   'https://gitee.com/jeo-xie/hip-rehab-app/raw/main/updates/latest.json',
   'https://gitee.com/api/v5/repos/jeo-xie/hip-rehab-app/contents/updates/latest.json?ref=main',
@@ -93,6 +93,7 @@ class _HomePageState extends State<HomePage> {
   String type = '康复混合练习', hip = '无痛';
   int tab = 0;
   bool medMorning = false, medEvening = false, medSteroid = false;
+  bool medNoon = false, medAfternoon = false;
   String morningTime = '07:20', eveningTime = '22:00', exerciseTime = '21:00';
   int restSec = 10, setsCount = 2;
   String latestInfo = '点检查更新获取最新版本';
@@ -117,6 +118,8 @@ class _HomePageState extends State<HomePage> {
       medMorning = p.getBool('med-$today-morning') ?? false;
       medEvening = p.getBool('med-$today-evening') ?? false;
       medSteroid = p.getBool('med-$today-steroid') ?? false;
+      medNoon = p.getBool('med-$today-noon') ?? false;
+      medAfternoon = p.getBool('med-$today-afternoon') ?? false;
       morningTime = p.getString('set-morning') ?? '07:20';
       eveningTime = p.getString('set-evening') ?? '22:00';
       exerciseTime = p.getString('set-exercise') ?? '21:00';
@@ -126,13 +129,23 @@ class _HomePageState extends State<HomePage> {
     });
   }
 
+  String manifestError = '';
   Future<Map<String, dynamic>?> fetchManifest() async {
-    for (final url in manifestUrls) {
+    final errors = <String>[];
+    for (final rawUrl in manifestUrls) {
+      final url = rawUrl.contains('?')
+          ? '$rawUrl&t=${DateTime.now().millisecondsSinceEpoch}'
+          : '$rawUrl?t=${DateTime.now().millisecondsSinceEpoch}';
       try {
         final client = HttpClient();
         final req = await client.getUrl(Uri.parse(url));
+        req.headers.set('User-Agent',
+            'Mozilla/5.0 (Linux; Android) HipRehab/$appVersion');
         final res = await req.close();
-        if (res.statusCode != 200) continue;
+        if (res.statusCode != 200) {
+          errors.add('${Uri.parse(rawUrl).host} 返回 ${res.statusCode}');
+          continue;
+        }
         var text = await res.transform(utf8.decoder).join();
         final decoded = jsonDecode(text);
         if (decoded is Map<String, dynamic> && decoded['content'] is String) {
@@ -141,25 +154,32 @@ class _HomePageState extends State<HomePage> {
           return jsonDecode(text) as Map<String, dynamic>;
         }
         return decoded as Map<String, dynamic>;
-      } catch (_) {}
+      } catch (e) {
+        errors.add('${Uri.parse(rawUrl).host} $e');
+      }
     }
+    manifestError = errors.join('；');
     return null;
   }
 
   Future<void> checkUpdate({bool silent = true}) async {
     final m = await fetchManifest();
     if (m == null) {
-      if (!silent) setState(() => latestInfo = '检查更新失败，清单拉不到');
+      if (!silent) setState(() => latestInfo = '检查更新失败：$manifestError');
       return;
     }
     final releases = (m['releases'] as List?) ?? [];
     if (releases.isEmpty) {
-      if (!silent) setState(() => latestInfo = '已是最新版本 $appVersion');
+      setState(() => latestInfo = '已是最新版本 $appVersion');
       return;
     }
     final latest = releases.first as Map<String, dynamic>;
     final code = (latest['versionCode'] as num?)?.toInt() ?? 0;
     final notes = ((latest['notes'] as List?) ?? []).join('\n');
+    if (code <= appBuild) {
+      setState(() => latestInfo = '已是最新版本 $appVersion');
+      return;
+    }
     setState(() => latestInfo =
         '最新版本 ${latest['versionName']}（build $code）\n更新说明：$notes');
     if (code > appBuild && mounted) {
@@ -364,6 +384,8 @@ class _HomePageState extends State<HomePage> {
       if (key == 'morning') medMorning = v;
       if (key == 'evening') medEvening = v;
       if (key == 'steroid') medSteroid = v;
+      if (key == 'noon') medNoon = v;
+      if (key == 'afternoon') medAfternoon = v;
     });
   }
 
@@ -416,15 +438,23 @@ class _HomePageState extends State<HomePage> {
                           style: const TextStyle(fontSize: 64, fontWeight: FontWeight.bold))),
                   LinearProgressIndicator(value: cur == null ? 1 : left / cur.sec),
                   const SizedBox(height: 14),
-                  Row(children: [
-                    Expanded(
-                        child: FilledButton(
-                            onPressed: toggle, child: Text(running ? '暂停' : '开始倒计时'))),
-                    const SizedBox(width: 8),
-                    OutlinedButton(onPressed: () => setState(next), child: const Text('跳过')),
-                    const SizedBox(width: 8),
-                    OutlinedButton(onPressed: reset, child: const Text('重置')),
-                  ]),
+                  FilledButton(
+                      onPressed: () async {
+                        final done = await Navigator.push<bool>(
+                            context,
+                            MaterialPageRoute(
+                                builder: (_) => WorkoutPage(
+                                    steps: steps, restSec: restSec)));
+                        if (done == true && mounted) {
+                          setState(() {
+                            idx = steps.length;
+                            type = '康复混合练习';
+                            detailCtrl.text =
+                                steps.map((e) => e.name).toSet().join('+');
+                          });
+                        }
+                      },
+                      child: const Text('确认内容，开始练习')),
                   const SizedBox(height: 10),
                   ...steps.asMap().entries.map((e) => Padding(
                         padding: const EdgeInsets.symmetric(vertical: 3),
@@ -501,6 +531,14 @@ class _HomePageState extends State<HomePage> {
                     value: medMorning,
                     onChanged: (v) => setMed('morning', v ?? false),
                     title: const Text('早上 7:20 保湿（无激素）')),
+                CheckboxListTile(
+                    value: medNoon,
+                    onChanged: (v) => setMed('noon', v ?? false),
+                    title: const Text('中午 12:30 保湿（无激素）')),
+                CheckboxListTile(
+                    value: medAfternoon,
+                    onChanged: (v) => setMed('afternoon', v ?? false),
+                    title: const Text('下午 16:30 保湿（无激素）')),
                 CheckboxListTile(
                     value: medEvening,
                     onChanged: (v) => setMed('evening', v ?? false),
@@ -610,6 +648,144 @@ class _HomePageState extends State<HomePage> {
           NavigationDestination(icon: Icon(Icons.medication), label: '用药'),
           NavigationDestination(icon: Icon(Icons.settings), label: '设置'),
         ],
+      ),
+    );
+  }
+}
+
+class WorkoutPage extends StatefulWidget {
+  const WorkoutPage({super.key, required this.steps, required this.restSec});
+  final List<Step> steps;
+  final int restSec;
+  @override
+  State<WorkoutPage> createState() => _WorkoutPageState();
+}
+
+class _WorkoutPageState extends State<WorkoutPage> {
+  int idx = 0;
+  int left = 0;
+  bool running = false;
+  bool resting = false;
+  Timer? timer;
+
+  Step? get cur => idx < widget.steps.length ? widget.steps[idx] : null;
+  int get phaseTotal => resting ? widget.restSec : (cur?.sec ?? 1);
+
+  @override
+  void initState() {
+    super.initState();
+    left = cur?.sec ?? 0;
+    start();
+  }
+
+  @override
+  void dispose() {
+    timer?.cancel();
+    super.dispose();
+  }
+
+  void start() {
+    timer?.cancel();
+    setState(() => running = true);
+    timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!running) return;
+      setState(() {
+        left--;
+        if (left <= 0) advance();
+      });
+    });
+  }
+
+  void advance() {
+    if (resting) {
+      resting = false;
+      idx++;
+      left = cur?.sec ?? 0;
+    } else if (idx < widget.steps.length - 1 && widget.restSec > 0) {
+      resting = true;
+      left = widget.restSec;
+    } else {
+      idx++;
+      left = cur?.sec ?? 0;
+    }
+    if (cur == null && !resting) {
+      timer?.cancel();
+      running = false;
+    }
+  }
+
+  String fmt(int sec) =>
+      '${(sec ~/ 60).toString().padLeft(2, '0')}:${(sec % 60).toString().padLeft(2, '0')}';
+
+  @override
+  Widget build(BuildContext context) {
+    final done = cur == null && !resting;
+    return Scaffold(
+      appBar: AppBar(title: const Text('练习中')),
+      body: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            SizedBox(
+              width: 280,
+              height: 280,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  SizedBox.expand(
+                    child: CircularProgressIndicator(
+                      value: phaseTotal == 0 ? 0 : left / phaseTotal,
+                      strokeWidth: 14,
+                      color: resting ? Colors.orange : Colors.teal,
+                    ),
+                  ),
+                  Text(fmt(left < 0 ? 0 : left),
+                      style: const TextStyle(
+                          fontSize: 72, fontWeight: FontWeight.bold)),
+                ],
+              ),
+            ),
+            const SizedBox(height: 32),
+            Text(
+              done
+                  ? '练完了'
+                  : resting
+                      ? '间歇休息'
+                      : cur!.name,
+              style: Theme.of(context).textTheme.headlineMedium,
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              done
+                  ? '回到打卡页保存记录'
+                  : resting
+                      ? '下一个：${widget.steps[idx + 1].name}'
+                      : '${cur!.detail} · 第${idx + 1}/${widget.steps.length}段',
+              style: Theme.of(context).textTheme.titleMedium,
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 40),
+            if (done)
+              FilledButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  child: const Text('完成，去打卡'))
+            else
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  FilledButton(
+                      onPressed: () => setState(() => running = !running),
+                      child: Text(running ? '暂停' : '继续')),
+                  const SizedBox(width: 12),
+                  OutlinedButton(
+                      onPressed: () => setState(advance),
+                      child: const Text('跳过')),
+                ],
+              ),
+          ],
+        ),
       ),
     );
   }
