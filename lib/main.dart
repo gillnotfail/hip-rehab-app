@@ -9,9 +9,12 @@ import 'package:path_provider/path_provider.dart';
 import 'package:open_file/open_file.dart';
 import 'package:flutter/services.dart';
 import 'delta_patch.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:timezone/timezone.dart' as tz;
+import 'package:timezone/data/latest.dart' as tzdata;
 
-const appVersion = '1.3.1';
-const appBuild = 8;
+const appVersion = '1.3.2';
+const appBuild = 9;
 const manifestUrls = [
   'https://gitee.com/jeo-xie/hip-rehab-app/raw/main/updates/latest.json',
   'https://gitee.com/api/v5/repos/jeo-xie/hip-rehab-app/contents/updates/latest.json?ref=main',
@@ -105,7 +108,7 @@ class _HomePageState extends State<HomePage> {
   void initState() {
     super.initState();
     steps = buildSteps(DateTime.now());
-    load();
+    load().then((_) => scheduleReminders());
     WidgetsBinding.instance.addPostFrameCallback((_) => checkUpdate());
   }
 
@@ -256,6 +259,48 @@ class _HomePageState extends State<HomePage> {
       await OpenFile.open(apk.path);
     } catch (e) {
       setState(() => latestInfo = '升级失败：$e');
+    }
+  }
+
+
+  final _notifications = FlutterLocalNotificationsPlugin();
+
+  Future<void> scheduleReminders() async {
+    tzdata.initializeTimeZones();
+    tz.setLocalLocation(tz.getLocation('Asia/Shanghai'));
+    await _notifications.initialize(const InitializationSettings(
+        android: AndroidInitializationSettings('@mipmap/ic_launcher')));
+    await _notifications
+        .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin>()
+        ?.requestNotificationsPermission();
+    await _notifications.cancelAll();
+    final items = <(int, String, String, String)>[
+      (1, morningTime, '保湿时间', '涂无激素保湿，患处封凡士林'),
+      (2, '12:30', '保湿时间', '中午补涂一次保湿'),
+      (3, '16:30', '保湿时间', '下午补涂一次保湿'),
+      (4, eveningTime, '用药打卡', steroidTonight ? '保湿后薄涂索咪新' : '今晚只保湿，不用索咪新'),
+      (5, exerciseTime, '运动打卡', '今日混合练习约10分钟'),
+    ];
+    for (final (id, time, title, body) in items) {
+      final parts = time.split(':');
+      var when = tz.TZDateTime(tz.local, DateTime.now().year,
+          DateTime.now().month, DateTime.now().day, int.parse(parts[0]),
+          int.parse(parts[1]));
+      if (when.isBefore(tz.TZDateTime.now(tz.local))) {
+        when = when.add(const Duration(days: 1));
+      }
+      await _notifications.zonedSchedule(
+        id,
+        title,
+        body,
+        when,
+        const NotificationDetails(
+            android: AndroidNotificationDetails('reminders', '打卡提醒',
+                importance: Importance.high, priority: Priority.high)),
+        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        matchDateTimeComponents: DateTimeComponents.time,
+      );
     }
   }
 
