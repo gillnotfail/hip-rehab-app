@@ -5,9 +5,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:open_file/open_file.dart';
 
-const appVersion = '1.1.0';
-const appBuild = 2;
+const appVersion = '1.2.0';
+const appBuild = 3;
 const versionUrl = 'https://raw.githubusercontent.com/gillnotfail/hip-rehab-app/main/version.json';
 
 void main() => runApp(const HipApp());
@@ -18,7 +20,7 @@ class Step {
   const Step(this.name, this.detail, this.sec);
 }
 
-List<Step> buildSteps(DateTime now) {
+List<Step> buildSteps(DateTime now, {int sets = 2}) {
   final day = now.difference(DateTime(now.year)).inDays;
   T pick<T>(List<T> a, int off) => a[(day + off) % a.length];
   final glute = pick([
@@ -33,25 +35,27 @@ List<Step> buildSteps(DateTime now) {
   ], 2);
   final stretch2 = pick(['股四头肌拉伸', '腹股沟拉伸'], 3);
   final s = <Step>[];
-  for (var r = 1; r <= 2; r++) {
+  for (var r = 1; r <= sets; r++) {
     s.add(Step('${glute.$1} · 左侧', '第$r组 × ${glute.$2}', glute.$3));
     s.add(Step('${glute.$1} · 右侧', '第$r组 × ${glute.$2}', glute.$3));
   }
   if (core == '侧平板') {
-    for (var r = 1; r <= 2; r++) {
+    for (var r = 1; r <= sets; r++) {
       s.add(Step('侧平板 · 左侧', '第$r组，膝盖可落地', 25));
       s.add(Step('侧平板 · 右侧', '第$r组，膝盖可落地', 25));
     }
   } else {
     s.add(const Step('鸟狗式 · 左右交替', '第1组 × 每侧8次，骨盆不晃', 50));
-    s.add(const Step('鸟狗式 · 左右交替', '第2组 × 每侧8次', 50));
+    if (sets >= 2) s.add(const Step('鸟狗式 · 左右交替', '第2组 × 每侧8次', 50));
+    if (sets >= 3) s.add(const Step('鸟狗式 · 左右交替', '第3组 × 每侧8次', 50));
   }
-  for (var r = 1; r <= 2; r++) {
+  for (var r = 1; r <= sets; r++) {
     s.add(Step('${leg.$1} · 左侧', '第$r组，${leg.$2}', leg.$3));
     s.add(Step('${leg.$1} · 右侧', '第$r组，${leg.$2}', leg.$3));
   }
   s.add(const Step('臀桥', '第1组 × 15次，顶端停2秒', 50));
-  s.add(const Step('臀桥', '第2组 × 15次，顶端停2秒', 50));
+  if (sets >= 2) s.add(const Step('臀桥', '第2组 × 15次，顶端停2秒', 50));
+  if (sets >= 3) s.add(const Step('臀桥', '第3组 × 15次，顶端停2秒', 50));
   // 半跪弓箭步髂腰肌拉伸已移除：2026-12-28晚做时髋部卡住、隐约疼痛，用户要求别做，等康复师评估。
   s.add(const Step('呼吸放松', '仰卧或坐姿，慢呼吸，骨盆中立', 30));
   s.add(Step('$stretch2 · 左侧', '小幅度无痛', 30));
@@ -84,6 +88,9 @@ class _HomePageState extends State<HomePage> {
   String type = '康复混合练习', hip = '无痛';
   int tab = 0;
   bool medMorning = false, medEvening = false, medSteroid = false;
+  String morningTime = '07:20', eveningTime = '22:00', exerciseTime = '21:00';
+  int restSec = 10, setsCount = 2;
+  String latestInfo = '点检查更新获取最新版本';
   final minsCtrl = TextEditingController(text: '10');
   final detailCtrl = TextEditingController();
   final noteCtrl = TextEditingController();
@@ -105,6 +112,12 @@ class _HomePageState extends State<HomePage> {
       medMorning = p.getBool('med-$today-morning') ?? false;
       medEvening = p.getBool('med-$today-evening') ?? false;
       medSteroid = p.getBool('med-$today-steroid') ?? false;
+      morningTime = p.getString('set-morning') ?? '07:20';
+      eveningTime = p.getString('set-evening') ?? '22:00';
+      exerciseTime = p.getString('set-exercise') ?? '21:00';
+      restSec = p.getInt('set-rest') ?? 10;
+      setsCount = p.getInt('set-sets') ?? 2;
+      steps = buildSteps(DateTime.now(), sets: setsCount);
     });
   }
 
@@ -160,7 +173,15 @@ class _HomePageState extends State<HomePage> {
     HapticFeedback.heavyImpact();
   }
 
+  bool resting = false;
   void next() {
+    if (!resting && idx >= 0 && idx < steps.length - 1 && restSec > 0) {
+      resting = true;
+      left = restSec;
+      setState(() {});
+      return;
+    }
+    resting = false;
     setState(() => idx++);
     if (idx >= steps.length) {
       timer?.cancel();
@@ -195,7 +216,7 @@ class _HomePageState extends State<HomePage> {
     setState(() {
       running = false;
       idx = -1;
-      steps = buildSteps(DateTime.now());
+      steps = buildSteps(DateTime.now(), sets: setsCount);
     });
   }
 
@@ -281,6 +302,74 @@ class _HomePageState extends State<HomePage> {
     await launchUrl(uri);
   }
 
+  Future<void> saveSetting(String k, Object v) async {
+    final p = await SharedPreferences.getInstance();
+    if (v is String) await p.setString(k, v);
+    if (v is int) await p.setInt(k, v);
+  }
+
+  Future<void> pickTime(String key, String current, void Function(String) apply) async {
+    final parts = current.split(':');
+    final t = await showTimePicker(
+        context: context,
+        initialTime: TimeOfDay(hour: int.parse(parts[0]), minute: int.parse(parts[1])));
+    if (t == null) return;
+    final v =
+        '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+    await saveSetting(key, v);
+    setState(() => apply(v));
+  }
+
+  Future<void> fetchLatest() async {
+    setState(() => latestInfo = '正在检查更新…');
+    try {
+      final client = HttpClient();
+      final req = await client.getUrl(Uri.parse(versionUrl));
+      final res = await req.close();
+      final v = jsonDecode(await res.transform(utf8.decoder).join())
+          as Map<String, dynamic>;
+      setState(() => latestInfo =
+          '最新版本 ${v['version']}（build ${v['build']}）\n更新说明：${v['notes'] ?? ''}');
+      if (((v['build'] as num?)?.toInt() ?? 0) > appBuild && mounted) {
+        showDialog(
+            context: context,
+            builder: (_) => AlertDialog(
+                  title: Text('确认更新到 ${v['version']}？'),
+                  content: Text('${v['notes'] ?? ''}\n\n将下载新版 APK 并打开安装，覆盖升级，本地记录不丢。'),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(context),
+                        child: const Text('取消')),
+                    FilledButton(
+                        onPressed: () {
+                          Navigator.pop(context);
+                          downloadAndInstall(v['apk_url'] as String);
+                        },
+                        child: const Text('确认更新')),
+                  ],
+                ));
+      }
+    } catch (_) {
+      setState(() => latestInfo = '检查更新失败，可能没网');
+    }
+  }
+
+  Future<void> downloadAndInstall(String url) async {
+    try {
+      setState(() => latestInfo = '正在下载新版…');
+      final client = HttpClient();
+      final req = await client.getUrl(Uri.parse(url));
+      final res = await req.close();
+      final dir = await getTemporaryDirectory();
+      final file = File('${dir.path}/hip-rehab-update.apk');
+      await res.pipe(file.openWrite());
+      setState(() => latestInfo = '下载完成，正在打开安装…');
+      await OpenFile.open(file.path);
+    } catch (_) {
+      setState(() => latestInfo = '下载失败，请到 GitHub Actions 页面手动下载');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final pending = records.where((r) => r['synced'] != true).length;
@@ -290,7 +379,7 @@ class _HomePageState extends State<HomePage> {
             child: Padding(
                 padding: const EdgeInsets.all(16),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(cur?.name ?? (idx >= steps.length ? '练完了，去下面打卡' : '今日混合练习'),
+                  Text(resting ? '休息' : (cur?.name ?? (idx >= steps.length ? '练完了，去下面打卡' : '今日混合练习')),
                       style: Theme.of(context).textTheme.headlineSmall),
                   Text(cur == null ? '共${steps.length}段，约${(total / 60).ceil()}分钟' : '${cur.detail} · 第${idx + 1}/${steps.length}段'),
                   Center(
@@ -414,12 +503,67 @@ class _HomePageState extends State<HomePage> {
           child: Padding(
               padding: const EdgeInsets.all(16),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('设置', style: Theme.of(context).textTheme.titleLarge),
-                const Text('当前版本 $appVersion'),
+                Text('更新', style: Theme.of(context).textTheme.titleLarge),
+                const Text('当前版本 $appVersion（build $appBuild）'),
+                Text(latestInfo),
                 const SizedBox(height: 12),
-                OutlinedButton(
-                    onPressed: () => checkUpdate(silent: false),
-                    child: const Text('检查升级')),
+                FilledButton(onPressed: fetchLatest, child: const Text('检查更新并确认升级')),
+              ]))),
+      Card(
+          child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('打卡时间', style: Theme.of(context).textTheme.titleLarge),
+                ListTile(
+                    title: const Text('早上用药保湿'),
+                    trailing: Text(morningTime),
+                    onTap: () => pickTime('set-morning', morningTime, (v) => morningTime = v)),
+                ListTile(
+                    title: const Text('晚上用药'),
+                    trailing: Text(eveningTime),
+                    onTap: () => pickTime('set-evening', eveningTime, (v) => eveningTime = v)),
+                ListTile(
+                    title: const Text('运动打卡'),
+                    trailing: Text(exerciseTime),
+                    onTap: () => pickTime('set-exercise', exerciseTime, (v) => exerciseTime = v)),
+              ]))),
+      Card(
+          child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('练习设置', style: Theme.of(context).textTheme.titleLarge),
+                ListTile(
+                    title: const Text('动作间隔休息（秒）'),
+                    trailing: DropdownButton<int>(
+                        value: restSec,
+                        items: [0, 5, 10, 15, 20, 30]
+                            .map((e) => DropdownMenuItem(value: e, child: Text('$e')))
+                            .toList(),
+                        onChanged: (v) {
+                          if (v == null) return;
+                          saveSetting('set-rest', v);
+                          setState(() => restSec = v);
+                        })),
+                ListTile(
+                    title: const Text('每动作组数'),
+                    trailing: DropdownButton<int>(
+                        value: setsCount,
+                        items: [1, 2, 3]
+                            .map((e) => DropdownMenuItem(value: e, child: Text('$e组')))
+                            .toList(),
+                        onChanged: (v) {
+                          if (v == null) return;
+                          saveSetting('set-sets', v);
+                          setState(() => setsCount = v);
+                        })),
+                const Text('组数和间隔保存后立即生效，重置练习即可按新设置练。',
+                    style: TextStyle(color: Colors.grey, fontSize: 12)),
+              ]))),
+      Card(
+          child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('同步', style: Theme.of(context).textTheme.titleLarge),
                 const SizedBox(height: 8),
                 OutlinedButton(
                     onPressed: emailToAstro, child: const Text('发邮件给 Astro 同步打卡')),
