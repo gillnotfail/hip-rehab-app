@@ -6,8 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-const appVersion = '1.0.0';
-const appBuild = 1;
+const appVersion = '1.1.0';
+const appBuild = 2;
 const versionUrl = 'https://raw.githubusercontent.com/gillnotfail/hip-rehab-app/main/version.json';
 
 void main() => runApp(const HipApp());
@@ -82,6 +82,8 @@ class _HomePageState extends State<HomePage> {
   bool running = false;
   List<Map<String, dynamic>> records = [];
   String type = '康复混合练习', hip = '无痛';
+  int tab = 0;
+  bool medMorning = false, medEvening = false, medSteroid = false;
   final minsCtrl = TextEditingController(text: '10');
   final detailCtrl = TextEditingController();
   final noteCtrl = TextEditingController();
@@ -97,7 +99,13 @@ class _HomePageState extends State<HomePage> {
   Future<void> load() async {
     final p = await SharedPreferences.getInstance();
     final raw = p.getStringList('checkins') ?? [];
-    setState(() => records = raw.map((e) => jsonDecode(e) as Map<String, dynamic>).toList());
+    setState(() {
+      records = raw.map((e) => jsonDecode(e) as Map<String, dynamic>).toList();
+      final today = DateTime.now().toString().substring(0, 10);
+      medMorning = p.getBool('med-$today-morning') ?? false;
+      medEvening = p.getBool('med-$today-evening') ?? false;
+      medSteroid = p.getBool('med-$today-steroid') ?? false;
+    });
   }
 
   Future<void> checkUpdate({bool silent = true}) async {
@@ -229,13 +237,55 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  int get taperDay =>
+      DateTime.now().difference(DateTime(2026, 12, 29)).inDays + 1;
+  bool get steroidTonight {
+    final d = taperDay;
+    if (d <= 7) return true;
+    if (d <= 14) return d.isOdd;
+    if (d <= 21) return (d - 16) % 3 == 0;
+    return false;
+  }
+
+  String get taperPhase {
+    final d = taperDay;
+    if (d <= 7) return '第1周 控制期：索咪新每晚薄涂';
+    if (d <= 14) return '第2周 减量期：索咪新隔晚涂';
+    if (d <= 21) return '第3周 减量期：索咪新每3晚涂';
+    if (d <= 28) return '第4周 停激素观察：只保湿';
+    return '维持期：保湿早晚，复发先冷敷+保湿';
+  }
+
+  Future<void> setMed(String key, bool v) async {
+    final p = await SharedPreferences.getInstance();
+    final today = DateTime.now().toString().substring(0, 10);
+    await p.setBool('med-$today-$key', v);
+    setState(() {
+      if (key == 'morning') medMorning = v;
+      if (key == 'evening') medEvening = v;
+      if (key == 'steroid') medSteroid = v;
+    });
+  }
+
+  Future<void> emailToAstro() async {
+    final pending = records.where((r) => r['synced'] != true).toList();
+    final lines = pending.isEmpty
+        ? '暂无未同步运动打卡'
+        : pending
+            .map((r) =>
+                '${r['date']}｜${r['type']}｜${r['mins']}分钟｜${r['detail']}｜髋部:${r['hip']}')
+            .join('\n');
+    final body = '【打卡同步】\n$lines\n用药：退激素第$taperDay天，$taperPhase；今早保湿${medMorning ? '已涂' : '未涂'}，今晚保湿${medEvening ? '已涂' : '未涂'}，今晚索咪新${steroidTonight ? (medSteroid ? '已涂' : '待涂') : '不用涂'}';
+    final uri = Uri.parse(
+        'mailto:astro-jeo@muse.ai?subject=${Uri.encodeComponent('髋部打卡同步')}&body=${Uri.encodeComponent(body)}');
+    await launchUrl(uri);
+  }
+
   @override
   Widget build(BuildContext context) {
     final pending = records.where((r) => r['synced'] != true).length;
     final cur = (idx >= 0 && idx < steps.length) ? steps[idx] : null;
-    return Scaffold(
-      appBar: AppBar(title: const Text('髋部康复打卡')),
-      body: ListView(padding: const EdgeInsets.all(16), children: [
+    final exercisePage = ListView(padding: const EdgeInsets.all(16), children: [
         Card(
             child: Padding(
                 padding: const EdgeInsets.all(16),
@@ -312,21 +362,6 @@ class _HomePageState extends State<HomePage> {
             child: Padding(
                 padding: const EdgeInsets.all(16),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('退激素计划（索咪新）', style: Theme.of(context).textTheme.titleMedium),
-                  const Text('保湿（无激素）每天2次：早上7:20、晚上22:00。洗澡/游泳后3分钟内涂，患处封凡士林。\n'
-                      '第1周 控制期：索咪新每晚22:00薄涂患处1次（保湿吸收15分钟后）。\n'
-                      '第2周 减量：隔晚1次。\n'
-                      '第3周 减量：每3晚1次。\n'
-                      '第4周 停激素：只保湿；他克莫司/吡美莫司仅医生开才晚涂。\n'
-                      '第5周起 维持：保湿早晚长期；复发先冷敷+保湿，2-3天不退再按医生方案短期用药。\n'
-                      '减量期明显反跳就退回上一阶段一周并咨询华山皮肤科。\n'
-                      '不穿高领/羊毛贴脖子，棉质打底；痒时冷敷不抓，指甲剪短；游泳后冲洗氯+保湿。\n'
-                      '本计划需华山皮肤科医生确认，不是处方。'),
-                ]))),
-        Card(
-            child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text('打卡历史', style: Theme.of(context).textTheme.titleMedium),
                   if (records.isEmpty) const Text('还没有记录'),
                   ...records.reversed.map((r) => ListTile(
@@ -335,7 +370,74 @@ class _HomePageState extends State<HomePage> {
                         subtitle: Text('${r['detail']} · 髋部:${r['hip']} · ${r['synced'] == true ? '已同步' : '未同步'}'),
                       )),
                 ]))),
-      ]),
+      ]);
+    final medPage = ListView(padding: const EdgeInsets.all(16), children: [
+      Card(
+          child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('用药打卡', style: Theme.of(context).textTheme.titleLarge),
+                Text('退激素第 $taperDay 天 · $taperPhase'),
+                const SizedBox(height: 8),
+                CheckboxListTile(
+                    value: medMorning,
+                    onChanged: (v) => setMed('morning', v ?? false),
+                    title: const Text('早上 7:20 保湿（无激素）')),
+                CheckboxListTile(
+                    value: medEvening,
+                    onChanged: (v) => setMed('evening', v ?? false),
+                    title: const Text('晚上 22:00 保湿（无激素）')),
+                if (steroidTonight)
+                  CheckboxListTile(
+                      value: medSteroid,
+                      onChanged: (v) => setMed('steroid', v ?? false),
+                      title: const Text('晚上 22:00 索咪新薄涂患处（保湿吸收15分钟后）'))
+                else
+                  const ListTile(title: Text('今晚不用涂索咪新')),
+              ]))),
+      Card(
+          child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('退激素指南', style: Theme.of(context).textTheme.titleMedium),
+                const Text('第1周每晚涂，第2周隔晚，第3周每3晚，第4周停激素只保湿，第5周起维持。\n'
+                    '保湿每天7:20和22:00两次，洗澡/游泳后3分钟内涂，患处封凡士林。\n'
+                    '减量期明显反跳退回上一阶段一周并咨询华山皮肤科。\n'
+                    '不穿高领/羊毛贴脖子，棉质打底；痒时冷敷不抓，指甲剪短；游泳后冲洗氯+保湿。\n'
+                    '他克莫司/吡美莫司仅医生开才用。本计划需医生确认，不是处方。'),
+                const SizedBox(height: 12),
+                FilledButton(onPressed: emailToAstro, child: const Text('发邮件给 Astro 同步打卡')),
+              ]))),
+    ]);
+    final settingsPage = ListView(padding: const EdgeInsets.all(16), children: [
+      Card(
+          child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('设置', style: Theme.of(context).textTheme.titleLarge),
+                const Text('当前版本 $appVersion'),
+                const SizedBox(height: 12),
+                OutlinedButton(
+                    onPressed: () => checkUpdate(silent: false),
+                    child: const Text('检查升级')),
+                const SizedBox(height: 8),
+                OutlinedButton(
+                    onPressed: emailToAstro, child: const Text('发邮件给 Astro 同步打卡')),
+              ]))),
+    ]);
+    return Scaffold(
+      appBar: AppBar(
+          title: Text(['运动打卡', '用药打卡', '设置'][tab])),
+      body: IndexedStack(index: tab, children: [exercisePage, medPage, settingsPage]),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: tab,
+        onDestinationSelected: (i) => setState(() => tab = i),
+        destinations: const [
+          NavigationDestination(icon: Icon(Icons.fitness_center), label: '运动'),
+          NavigationDestination(icon: Icon(Icons.medication), label: '用药'),
+          NavigationDestination(icon: Icon(Icons.settings), label: '设置'),
+        ],
+      ),
     );
   }
 }

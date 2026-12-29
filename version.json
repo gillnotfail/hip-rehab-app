@@ -1,6 +1,6 @@
 {
-  "version": "1.0.0",
-  "build": 1,
+  "version": "1.1.0",
+  "build": 2,
   "apk_url": "https://github.com/gillnotfail/hip-rehab-app/releases/latest/download/app-release.apk",
-  "notes": "首版：每日混合练习、离线打卡、退激素计划"
+  "notes": "底部三页：运动打卡、用药打卡、设置；可发邮件给Astro同步"
 }
