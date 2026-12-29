@@ -1,0 +1,291 @@
+import 'dart:async';
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() => runApp(const HipApp());
+
+class Step {
+  final String name, detail;
+  final int sec;
+  const Step(this.name, this.detail, this.sec);
+}
+
+List<Step> buildSteps(DateTime now) {
+  final day = now.difference(DateTime(now.year)).inDays;
+  T pick<T>(List<T> a, int off) => a[(day + off) % a.length];
+  final glute = pick([
+    ('侧卧蚌式', '12次，顶端保持3-5秒', 45),
+    ('侧卧髋外展', '12次，脚尖朝前', 45),
+    ('站立髋外展', '12次，扶墙骨盆不晃', 45),
+  ], 0);
+  final core = pick(['鸟狗式', '侧平板'], 1);
+  final leg = pick([
+    ('单腿平衡', '站稳30秒', 30),
+    ('单腿臀桥', '8次，太难退双腿', 40),
+  ], 2);
+  final stretch2 = pick(['股四头肌拉伸', '腹股沟拉伸'], 3);
+  final s = <Step>[];
+  for (var r = 1; r <= 2; r++) {
+    s.add(Step('${glute.$1} · 左侧', '第$r组 × ${glute.$2}', glute.$3));
+    s.add(Step('${glute.$1} · 右侧', '第$r组 × ${glute.$2}', glute.$3));
+  }
+  if (core == '侧平板') {
+    for (var r = 1; r <= 2; r++) {
+      s.add(Step('侧平板 · 左侧', '第$r组，膝盖可落地', 25));
+      s.add(Step('侧平板 · 右侧', '第$r组，膝盖可落地', 25));
+    }
+  } else {
+    s.add(const Step('鸟狗式 · 左右交替', '第1组 × 每侧8次，骨盆不晃', 50));
+    s.add(const Step('鸟狗式 · 左右交替', '第2组 × 每侧8次', 50));
+  }
+  for (var r = 1; r <= 2; r++) {
+    s.add(Step('${leg.$1} · 左侧', '第$r组，${leg.$2}', leg.$3));
+    s.add(Step('${leg.$1} · 右侧', '第$r组，${leg.$2}', leg.$3));
+  }
+  s.add(const Step('臀桥', '第1组 × 15次，顶端停2秒', 50));
+  s.add(const Step('臀桥', '第2组 × 15次，顶端停2秒', 50));
+  // 半跪弓箭步髂腰肌拉伸已移除：2026-12-28晚做时髋部卡住、隐约疼痛，用户要求别做，等康复师评估。
+  s.add(const Step('呼吸放松', '仰卧或坐姿，慢呼吸，骨盆中立', 30));
+  s.add(Step('$stretch2 · 左侧', '小幅度无痛', 30));
+  s.add(Step('$stretch2 · 右侧', '小幅度无痛', 30));
+  return s;
+}
+
+class HipApp extends StatelessWidget {
+  const HipApp({super.key});
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+        title: '髋部康复打卡',
+        theme: ThemeData(colorSchemeSeed: const Color(0xFF0F766E), useMaterial3: true),
+        home: const HomePage(),
+      );
+}
+
+class HomePage extends StatefulWidget {
+  const HomePage({super.key});
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  late List<Step> steps;
+  int idx = -1, left = 0;
+  Timer? timer;
+  bool running = false;
+  List<Map<String, dynamic>> records = [];
+  String type = '康复混合练习', hip = '无痛';
+  final minsCtrl = TextEditingController(text: '10');
+  final detailCtrl = TextEditingController();
+  final noteCtrl = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    steps = buildSteps(DateTime.now());
+    load();
+  }
+
+  Future<void> load() async {
+    final p = await SharedPreferences.getInstance();
+    final raw = p.getStringList('checkins') ?? [];
+    setState(() => records = raw.map((e) => jsonDecode(e) as Map<String, dynamic>).toList());
+  }
+
+  Future<void> save() async {
+    final p = await SharedPreferences.getInstance();
+    await p.setStringList('checkins', records.map(jsonEncode).toList());
+  }
+
+  String fmt(int s) => '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
+  int get total => steps.fold(0, (a, s) => a + s.sec);
+
+  void beep() {
+    SystemSound.play(SystemSoundType.alert);
+    HapticFeedback.heavyImpact();
+  }
+
+  void next() {
+    setState(() => idx++);
+    if (idx >= steps.length) {
+      timer?.cancel();
+      running = false;
+      beep();
+      detailCtrl.text = steps.map((s) => s.name.split(' ·')[0]).toSet().join('、');
+      return;
+    }
+    left = steps[idx].sec;
+    beep();
+  }
+
+  void toggle() {
+    if (running) {
+      timer?.cancel();
+      setState(() => running = false);
+    } else {
+      if (idx < 0 || idx >= steps.length) {
+        idx = -1;
+        next();
+      }
+      timer = Timer.periodic(const Duration(seconds: 1), (_) {
+        setState(() => left--);
+        if (left <= 0) next();
+      });
+      setState(() => running = true);
+    }
+  }
+
+  void reset() {
+    timer?.cancel();
+    setState(() {
+      running = false;
+      idx = -1;
+      steps = buildSteps(DateTime.now());
+    });
+  }
+
+  Future<void> checkin() async {
+    records.add({
+      'date': DateTime.now().toString().substring(0, 16),
+      'type': type,
+      'mins': int.tryParse(minsCtrl.text) ?? 10,
+      'detail': detailCtrl.text.trim(),
+      'hip': hip,
+      'note': noteCtrl.text.trim(),
+      'synced': false,
+    });
+    await save();
+    setState(() {});
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('打卡已存到本机，上线后点同步发给 Astro')));
+    }
+  }
+
+  Future<void> sync() async {
+    final pending = records.where((r) => r['synced'] != true).toList();
+    if (pending.isEmpty) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('没有未同步的打卡')));
+      return;
+    }
+    final text = '【髋部打卡同步】\n${pending.map((r) => '${r['date']}｜${r['type']}｜${r['mins']}分钟｜${r['detail']}｜髋部:${r['hip']}${(r['note'] as String).isEmpty ? '' : '｜${r['note']}'}').join('\n')}';
+    await Clipboard.setData(ClipboardData(text: text));
+    for (final r in records) {
+      r['synced'] = true;
+    }
+    await save();
+    setState(() {});
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('已复制，打开 Muse 粘贴发给 Astro 完成同步')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pending = records.where((r) => r['synced'] != true).length;
+    final cur = (idx >= 0 && idx < steps.length) ? steps[idx] : null;
+    return Scaffold(
+      appBar: AppBar(title: const Text('髋部康复打卡')),
+      body: ListView(padding: const EdgeInsets.all(16), children: [
+        Card(
+            child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(cur?.name ?? (idx >= steps.length ? '练完了，去下面打卡' : '今日混合练习'),
+                      style: Theme.of(context).textTheme.headlineSmall),
+                  Text(cur == null ? '共${steps.length}段，约${(total / 60).ceil()}分钟' : '${cur.detail} · 第${idx + 1}/${steps.length}段'),
+                  Center(
+                      child: Text(fmt(cur == null ? total : left),
+                          style: const TextStyle(fontSize: 64, fontWeight: FontWeight.bold))),
+                  LinearProgressIndicator(value: cur == null ? 1 : left / cur.sec),
+                  const SizedBox(height: 14),
+                  Row(children: [
+                    Expanded(
+                        child: FilledButton(
+                            onPressed: toggle, child: Text(running ? '暂停' : '开始倒计时'))),
+                    const SizedBox(width: 8),
+                    OutlinedButton(onPressed: () => setState(next), child: const Text('跳过')),
+                    const SizedBox(width: 8),
+                    OutlinedButton(onPressed: reset, child: const Text('重置')),
+                  ]),
+                  const SizedBox(height: 10),
+                  ...steps.asMap().entries.map((e) => Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 3),
+                        child: Text(
+                            '${e.key < idx ? '✓' : e.key == idx ? '▶' : '·'} ${e.value.name}  ${e.value.detail} · ${e.value.sec}秒',
+                            style: TextStyle(
+                                color: e.key < idx ? Colors.teal : null,
+                                fontWeight: e.key == idx ? FontWeight.bold : null)),
+                      )),
+                  const Text('无痛范围。腹股沟锐痛、卡住、打软腿或次日加重：停下咨询康复师。不盘腿、不跷二郎腿、少坐低沙发、深蹲不蹲到底。',
+                      style: TextStyle(color: Colors.grey, fontSize: 12)),
+                ]))),
+        Card(
+            child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('完成打卡', style: Theme.of(context).textTheme.titleMedium),
+                  DropdownButtonFormField<String>(
+                      value: type,
+                      decoration: const InputDecoration(labelText: '今天做了什么'),
+                      items: ['康复混合练习', '游泳', '乒乓球', '只做拉伸恢复', '其他运动']
+                          .map((e) => DropdownMenuItem(value: e, child: Text(e)))
+                          .toList(),
+                      onChanged: (v) => setState(() => type = v!)),
+                  TextField(
+                      controller: minsCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(labelText: '时长（分钟）')),
+                  TextField(
+                      controller: detailCtrl,
+                      decoration: const InputDecoration(
+                          labelText: '具体内容', hintText: '例：自由泳800米 / 乒乓球对练 / 蚌式+鸟狗+臀桥')),
+                  DropdownButtonFormField<String>(
+                      value: hip,
+                      decoration: const InputDecoration(labelText: '髋部感觉'),
+                      items: ['无痛', '轻微酸胀', '轻微不适', '疼痛']
+                          .map((e) => DropdownMenuItem(value: e, child: Text(e)))
+                          .toList(),
+                      onChanged: (v) => setState(() => hip = v!)),
+                  TextField(controller: noteCtrl, decoration: const InputDecoration(labelText: '备注')),
+                  const SizedBox(height: 14),
+                  FilledButton(onPressed: checkin, child: const Text('保存打卡（离线也可以）')),
+                  const SizedBox(height: 8),
+                  OutlinedButton(
+                      onPressed: sync, child: Text('上线后同步给 Astro（待同步 $pending 条）')),
+                ]))),
+
+        Card(
+            child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('退激素计划（索咪新）', style: Theme.of(context).textTheme.titleMedium),
+                  const Text('保湿（无激素）每天2次：早上7:20、晚上22:00。洗澡/游泳后3分钟内涂，患处封凡士林。\n'
+                      '第1周 控制期：索咪新每晚22:00薄涂患处1次（保湿吸收15分钟后）。\n'
+                      '第2周 减量：隔晚1次。\n'
+                      '第3周 减量：每3晚1次。\n'
+                      '第4周 停激素：只保湿；他克莫司/吡美莫司仅医生开才晚涂。\n'
+                      '第5周起 维持：保湿早晚长期；复发先冷敷+保湿，2-3天不退再按医生方案短期用药。\n'
+                      '减量期明显反跳就退回上一阶段一周并咨询华山皮肤科。\n'
+                      '不穿高领/羊毛贴脖子，棉质打底；痒时冷敷不抓，指甲剪短；游泳后冲洗氯+保湿。\n'
+                      '本计划需华山皮肤科医生确认，不是处方。'),
+                ]))),
+        Card(
+            child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('打卡历史', style: Theme.of(context).textTheme.titleMedium),
+                  if (records.isEmpty) const Text('还没有记录'),
+                  ...records.reversed.map((r) => ListTile(
+                        dense: true,
+                        title: Text('${r['date']}  ${r['type']} ${r['mins']}分钟'),
+                        subtitle: Text('${r['detail']} · 髋部:${r['hip']} · ${r['synced'] == true ? '已同步' : '未同步'}'),
+                      )),
+                ]))),
+      ]),
+    );
+  }
+}
