@@ -17,11 +17,16 @@ NOTES = os.environ.get("NOTES", f"v{VERSION} 更新")
 
 
 def api(method, url, payload=None):
-    sep = "&" if "?" in url else "?"
+    payload = dict(payload or {})
+    payload["access_token"] = TOKEN
+    if method == "GET":
+        url = f"{url}?access_token={TOKEN}"
+        data = None
+    else:
+        data = json.dumps(payload).encode()
     req = urllib.request.Request(
-        f"{url}{sep}access_token={TOKEN}",
-        data=json.dumps(payload).encode() if payload else None,
-        method=method, headers={"Content-Type": "application/json"})
+        url, data=data, method=method,
+        headers={"Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=120) as r:
             return r.status, json.loads(r.read() or b"{}")
@@ -96,12 +101,20 @@ def main():
     manifest["releases"] = [entry] + [r for r in manifest.get("releases", [])
                                       if r["versionCode"] != BUILD][:4]
 
+    # 打包发布前先验令牌（学 schedule_plan 的 verify_gitee_token）
+    status, user = api("GET", "https://gitee.com/api/v5/user")
+    if status != 200:
+        raise SystemExit(f"Gitee 令牌无效（{status}）：{user}。"
+                         "确认 GitHub Secret GITEE_TOKEN 是当前有效的令牌且勾了 projects 权限")
+    print("gitee user", user.get("login"))
     status, rel = api("GET", f"{API}/releases/tags/{TAG}")
     if status != 200:
         status, rel = api("POST", f"{API}/releases",
                           {"tag_name": TAG, "name": TAG, "body": NOTES,
                            "target_commitish": "main"})
-    print("release", status, rel.get("id") if isinstance(rel, dict) else rel)
+    if status not in (200, 201) or not isinstance(rel, dict) or not rel.get("id"):
+        raise SystemExit(f"创建发行版失败 {status}: {rel}")
+    print("release", status, rel["id"])
     for f in uploads:
         upload(rel["id"], f)
 
