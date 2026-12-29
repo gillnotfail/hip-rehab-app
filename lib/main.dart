@@ -13,8 +13,8 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/timezone.dart' as tz;
 import 'package:timezone/data/latest.dart' as tzdata;
 
-const appVersion = '1.3.3';
-const appBuild = 10;
+const appVersion = '1.3.4';
+const appBuild = 11;
 const manifestUrls = [
   'https://gitee.com/jeo-xie/hip-rehab-app/raw/main/updates/latest.json',
   'https://gitee.com/api/v5/repos/jeo-xie/hip-rehab-app/contents/updates/latest.json?ref=main',
@@ -300,6 +300,8 @@ class _HomePageState extends State<HomePage> {
                 importance: Importance.high, priority: Priority.high)),
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
         matchDateTimeComponents: DateTimeComponents.time,
+        uiLocalNotificationDateInterpretation:
+            UILocalNotificationDateInterpretation.absoluteTime,
       );
     }
   }
